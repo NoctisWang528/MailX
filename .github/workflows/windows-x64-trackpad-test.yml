@@ -1,0 +1,57 @@
+name: Windows x64 trackpad test installer
+on:
+  push:
+    branches: [test/inbox-swipe-windows-x64-20261202]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select repository Rust toolchain
+        run: rustc -vV
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - run: bun install --frozen-lockfile
+      - name: Build unsigned x64 NSIS installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > win-test.config.json
+          bun run tauri build --bundles nsis --config win-test.config.json
+      - name: Check and copy installer
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
+          if ($files.Count -ne 1) { throw "Expected one NSIS installer" }
+          New-Item -ItemType Directory -Path artifact | Out-Null
+          $name = 'MailX_0.5.5_windows-x64_trackpad-test-setup.exe'
+          Copy-Item -LiteralPath $files[0].FullName -Destination "artifact/$name"
+          $hash = (Get-FileHash "artifact/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii artifact/SHA256SUMS.txt
+      - name: Install on Windows and verify the installed payload
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem artifact/*.exe).FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'MailXSwipeQA'
+          $process = Start-Process -FilePath $setup -ArgumentList @('/S',"/D=$dest") -PassThru
+          if (-not $process.WaitForExit(180000)) { throw 'Silent installation timed out' }
+          if ($process.ExitCode -ne 0) { throw "NSIS exited with $($process.ExitCode)" }
+          $app = Join-Path $dest 'mailx-desktop.exe'
+          $mcp = Join-Path $dest 'mailx-mcp.exe'
+          bun scripts/check-windows-binaries.mjs --platform windows-x64 $app $mcp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sidecar = 'desktop/binaries/mailx-mcp-x86_64-pc-windows-msvc.exe'
+          if ((Get-FileHash $app).Hash -ne (Get-FileHash target/release/mailx-desktop.exe).Hash) { throw 'Installed app differs from the build' }
+          if ((Get-FileHash $mcp).Hash -ne (Get-FileHash $sidecar).Hash) { throw 'Installed sidecar differs from the build' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MailX-windows-x64-trackpad-test
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
