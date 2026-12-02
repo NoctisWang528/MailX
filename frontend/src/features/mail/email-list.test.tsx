@@ -81,7 +81,7 @@ describe('inbox trackpad actions', () => {
         swipe: { swipeLeft: 'archive', swipeRight: 'read', onReaderAction: vi.fn() },
         onArchive, onFlag, canArchive: () => true,
       })
-      const phase = (phase: 'begin' | 'end' | 'cancel', dx = 0) =>
+      const phase = (phase: 'begin' | 'hold' | 'resume' | 'end' | 'cancel', dx?: number) =>
         act(() => { window.dispatchEvent(new CustomEvent('mailx:trackpad-phase', { detail: { phase, dx } })) })
       const wheel = (el: HTMLElement, deltaX: number) => fireEvent.wheel(el, { deltaX, cancelable: true })
       phase('begin')
@@ -93,7 +93,14 @@ describe('inbox trackpad actions', () => {
       act(() => { vi.advanceTimersByTime(900) })
       expect(row).toHaveAttribute('data-swipe-armed')
       expect(onArchive).not.toHaveBeenCalled()
-      phase('end', 103)
+      // Windows freezes the row if one fingertip remains. Inertia while
+      // holding must not move it back across the threshold or fire an action.
+      phase('hold')
+      wheel(row, -180)
+      act(() => { vi.advanceTimersByTime(1200) })
+      expect(onArchive).not.toHaveBeenCalled()
+      expect(row).toHaveAttribute('data-swipe-armed')
+      phase('end')
       expect(onArchive).toHaveBeenCalledExactlyOnceWith(items[0], true)
       expect(row).not.toHaveAttribute('data-swiping')
       wheel(other, -150)
@@ -108,6 +115,12 @@ describe('inbox trackpad actions', () => {
       wheel(row, -110)
       wheel(row, 85)
       phase('end', -25)
+      phase('begin')
+      wheel(row, -120)
+      phase('hold')
+      phase('resume')
+      wheel(row, 80)
+      phase('end')
       expect(onFlag).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllGlobals()

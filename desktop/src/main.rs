@@ -28,7 +28,6 @@ mod signatures;
 mod state;
 mod storage_location;
 mod templates;
-#[cfg(target_os = "macos")]
 mod trackpad;
 mod tray;
 #[cfg(target_os = "linux")]
@@ -128,7 +127,7 @@ fn main() {
     body_protocol::register(builder)
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            trackpad::install(app.handle());
+            trackpad::macos::install(app.handle());
             // A second process has already forwarded actions to the live instance.
             // On a cold start its in-memory copy capability no longer exists.
             #[cfg(windows)]

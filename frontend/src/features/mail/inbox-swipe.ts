@@ -13,7 +13,7 @@ type ActionLabel = EmailMenuAction['label'] | `settings:swipeOption.${SwipeReade
 type Action = { label: ActionLabel; icon: IconSvgElement; destructive?: boolean; run: () => void }
 type Side = 'left' | 'right'
 export type SwipeActions = Partial<Record<Side, Action>>
-type TrackpadPhase = { phase: 'begin' | 'end' | 'cancel'; dx: number }
+type TrackpadPhase = { phase: 'begin' | 'hold' | 'resume' | 'end' | 'cancel'; dx?: number }
 
 export function resolveSwipeAction(email: EmailSummary, choice: SwipeAction, callbacks: EmailMenuCallbacks, onReaderAction: InboxSwipe['onReaderAction']): Action | undefined {
   if (email.senderGroup || email.localOnly || choice === 'none') return
@@ -45,6 +45,7 @@ export function useInboxSwipe(viewportRef: RefObject<HTMLElement | null>, enable
     if (!enabled || !viewport) return
     const nativePhases = '__MAILX_TRACKPAD_PHASES__' in window
     let touching = false
+    let held = false
     let timer = 0
     let row: HTMLElement | null = null
     let axis: 'horizontal' | 'vertical' | null = null
@@ -55,6 +56,7 @@ export function useInboxSwipe(viewportRef: RefObject<HTMLElement | null>, enable
       window.clearTimeout(timer)
       timer = 0
       touching = false
+      held = false
       if (row) {
         // The release transition is enabled only after tracking has stopped.
         row.removeAttribute('data-swiping')
@@ -76,7 +78,11 @@ export function useInboxSwipe(viewportRef: RefObject<HTMLElement | null>, enable
     }
     function phase(event: Event) {
       const detail = (event as CustomEvent<TrackpadPhase>).detail
-      if (detail.phase === 'end' && touching) finish(detail.dx)
+      if (detail.phase === 'hold' || detail.phase === 'resume') {
+        if (touching) held = detail.phase === 'hold'
+        return
+      }
+      if (detail.phase === 'end' && touching) finish(detail.dx ?? dx)
       else {
         reset()
         touching = detail.phase === 'begin'
@@ -87,7 +93,7 @@ export function useInboxSwipe(viewportRef: RefObject<HTMLElement | null>, enable
         reset()
         return
       }
-      if (nativePhases && !touching) return // Includes all post-lift momentum.
+      if (nativePhases && (!touching || held)) return // Includes all post-lift momentum.
       if (!nativePhases) {
         window.clearTimeout(timer)
         timer = window.setTimeout(() => finish(dx), WHEEL_END_DELAY)
