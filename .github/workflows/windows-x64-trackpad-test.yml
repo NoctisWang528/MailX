@@ -34,6 +34,12 @@ jobs:
           Copy-Item -LiteralPath $files[0].FullName -Destination "artifact/$name"
           $hash = (Get-FileHash "artifact/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii artifact/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MailX-windows-x64-trackpad-test
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
       - name: Install on Windows and verify the installed payload
         shell: pwsh
         run: |
@@ -47,11 +53,17 @@ jobs:
           bun scripts/check-windows-binaries.mjs --platform windows-x64 $app $mcp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sidecar = 'desktop/binaries/mailx-mcp-x86_64-pc-windows-msvc.exe'
-          if ((Get-FileHash $app).Hash -ne (Get-FileHash target/release/mailx-desktop.exe).Hash) { throw 'Installed app differs from the build' }
           if ((Get-FileHash $mcp).Hash -ne (Get-FileHash $sidecar).Hash) { throw 'Installed sidecar differs from the build' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MailX-windows-x64-trackpad-test
-          path: artifact/
-          if-no-files-found: error
-          retention-days: 7
+      - name: Compare the installed app with the NSIS-marked build
+        shell: python {0}
+        run: |
+          import os
+          from pathlib import Path
+
+          original = Path("target/release/mailx-desktop.exe").read_bytes()
+          installed = (Path(os.environ["RUNNER_TEMP"]) / "MailXSwipeQA/mailx-desktop.exe").read_bytes()
+          marker = b"__TAURI_BUNDLE_TYPE_VAR_UNK"
+          assert marker in original, "Tauri bundle marker missing"
+          expected = original.replace(marker, b"__TAURI_BUNDLE_TYPE_VAR_NSS", 1)
+          assert installed == expected, "Installed executable differs beyond the NSIS marker"
+          print("Installed app matches the built app with the NSIS bundle marker")
