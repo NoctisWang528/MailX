@@ -18,6 +18,16 @@ jobs:
           bun-version-file: package.json
           no-cache: true
       - run: bun install --frozen-lockfile
+      - name: Replay native touchpad contact frames
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $devcmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $test = Join-Path $env:RUNNER_TEMP 'contacts-test.exe'
+          $command = 'call "{0}" -arch=x64 && cl /nologo /std:c11 /TC desktop/src/trackpad/contacts_test.c /Fe:"{1}" hid.lib comctl32.lib user32.lib && "{1}"' -f $devcmd,$test
+          cmd.exe /d /c $command
+          exit $LASTEXITCODE
       - name: Build unsigned x64 NSIS installer
         shell: bash
         run: |
@@ -30,7 +40,7 @@ jobs:
           $files = @(Get-ChildItem target/release/bundle/nsis/*-setup.exe)
           if ($files.Count -ne 1) { throw "Expected one NSIS installer" }
           New-Item -ItemType Directory -Path artifact | Out-Null
-          $name = 'MailX_0.5.5_windows-x64_trackpad-test-setup.exe'
+          $name = 'MailX_0.5.5_windows-x64_native-swipe-setup.exe'
           Copy-Item -LiteralPath $files[0].FullName -Destination "artifact/$name"
           $hash = (Get-FileHash "artifact/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii artifact/SHA256SUMS.txt
@@ -67,3 +77,19 @@ jobs:
           expected = original.replace(marker, b"__TAURI_BUNDLE_TYPE_VAR_NSS", 1)
           assert installed == expected, "Installed executable differs beyond the NSIS marker"
           print("Installed app matches the built app with the NSIS bundle marker")
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/install-linux-build-deps.sh
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run frontend:test src/features/mail/email-list.test.tsx
+      - run: bun run build
+      - run: bun scripts/mcp-sidecar.mjs --placeholder
+      - run: cargo check --locked -p mailx-desktop
